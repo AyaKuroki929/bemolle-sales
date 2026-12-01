@@ -134,6 +134,7 @@ function handle(params, body) {
       case 'deleteInhouse':   result = deleteInhouse(d);           break;
       case 'saveRefund':      result = saveRefund(d);              break;
       case 'getRefund':       result = getRefund(params);          break;
+      case 'getCustomers':    result = getCustomers(params);       break;
       case 'deleteRefund':    result = deleteRefund(d);            break;
       case 'saveStock':       result = saveStock(d);               break;
       case 'saveStocks':      result = saveStocks(d);              break;
@@ -878,6 +879,23 @@ function getRefund(params) {
     return { id: r['返金ID'], origDate: ymd_(r['当初売上日']), date: ymd_(r['返金日']), customer: r['顧客名'],
              method: r['返金方法'], amount: amount, taxRate: rate, net: netOfGross_(amount, rate) };
   }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+}
+/** お客様の名前の候補（返金タブ用・2026-12-01 彩さん「うらかたさんから引っ張ってきて検索できるように」）
+ *  会計シート（毎晩うらかたさんから取り込んだ売上）の顧客名を重複なしで返す。
+ *  params.date があればその日に売上があった人だけ。無ければ全員（最近の人が先）。 */
+function getCustomers(params) {
+  const date = (params && params.date) || '';
+  const latest = {};
+  readSheet_(SH_SALES).forEach(function (r) {
+    const name = String(r['顧客名'] || '').trim();
+    const dt = ymd_(r['日付']);
+    if (!name || !dt) return;
+    if (date && dt !== date) return;
+    if (!latest[name] || latest[name] < dt) latest[name] = dt;
+  });
+  return Object.keys(latest).sort(function (a, b) {
+    return latest[a] > latest[b] ? -1 : (latest[a] < latest[b] ? 1 : (a < b ? -1 : 1));
+  });
 }
 function deleteRefund(d) {
   return withLock_(function () {

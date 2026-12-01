@@ -191,7 +191,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
       <div><label>返金の日付</label><input type="date" id="r_date"></div>
     </div>
     <div class="row" style="margin-top:8px">
-      <div><label>お客様の名前</label><input type="text" id="r_customer" placeholder="例：山田花子"></div>
+      <div><label>お客様の名前</label><input type="text" id="r_customer" list="r_customers" autocomplete="off" placeholder="1〜2文字打つと候補が出ます"><datalist id="r_customers"></datalist><div class="mini" id="r_custHint"></div></div>
       <div><label>返金方法</label><select id="r_method"></select></div>
     </div>
     <div class="row" style="margin-top:8px">
@@ -257,7 +257,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 
 <script>
 // ★デプロイ後にGASウェブアプリのURLを貼る
-const BUILD = '20261201121735';   // commit時に hooks/pre-commit が日時に書き換える（build.txt と同じ値）
+const BUILD = '20261201133238';   // commit時に hooks/pre-commit が日時に書き換える（build.txt と同じ値）
 // GitHub Pages は10分間ブラウザに古い版を使わせるので、新しい版が出ていたら自分で読み直す（2026-10-02 彩さん「なってない」）
 async function checkBuild(){
   try{
@@ -357,7 +357,7 @@ $$('nav button').forEach(b => b.onclick = () => {
   $$('section').forEach(s=>s.classList.remove('on')); $('#'+b.dataset.t).classList.add('on');
   if(b.dataset.t==='allow') loadAllowances();
   if(b.dataset.t==='inhouse') loadInhouse();
-  if(b.dataset.t==='refund') loadRefund();
+  if(b.dataset.t==='refund'){ loadRefund(); loadCustomers(''); }
   if(b.dataset.t==='unpaid') loadUnpaid();
   if(b.dataset.t==='bday') loadBirthdays();
   if(b.dataset.t==='take') loadStocktake();
@@ -833,11 +833,25 @@ $('#btnSaveRefund').onclick = () => busy($('#btnSaveRefund'), '登録してい�
   if(!d.customer) return toast('お客様の名前を入れてください');
   if(!d.amount) return toast('金額を入れてください');
   try{ await api('saveRefund', d); toast('登録しました');
-    $('#r_customer').value=''; $('#r_amount').value=''; $('#r_orig').value='';
+    $('#r_customer').value=''; $('#r_amount').value=''; $('#r_orig').value=''; $('#r_custHint').textContent='';
     if($('#r_month').value !== d.date.slice(0,7)) fillMonths($('#r_month'), d.date.slice(0,7));
     loadRefund();
   }catch(e){ toast(e.message); }
 });
+// お客様の名前の候補＝会計シート（うらかたさんから取り込んだ売上）の顧客名。日付を入れるとその日の人だけに絞る
+let custAll = null;
+async function loadCustomers(date){
+  try{
+    let names;
+    if(date){ names = await api('getCustomers', {}, {date}); }
+    else { if(!custAll) custAll = await api('getCustomers', {}, {}); names = custAll; }
+    if(date && !names.length){ names = custAll || await api('getCustomers', {}, {}); custAll = names;
+      $('#r_custHint').textContent = date.slice(5).replace('-','/') + ' の売上はありません（全員から探します）'; }
+    else $('#r_custHint').textContent = date ? date.slice(5).replace('-','/') + ' に売上があった方：' + names.join('・') : '';
+    $('#r_customers').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
+  }catch(e){ $('#r_custHint').textContent = ''; }
+}
+$('#r_orig').onchange = () => loadCustomers($('#r_orig').value);
 $('#btnReloadRefund').onclick = () => busy($('#btnReloadRefund'), '…', loadRefund);
 $('#r_month').onchange = loadRefund;
 async function loadRefund(){
