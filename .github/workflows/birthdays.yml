@@ -8,6 +8,10 @@ on:
     - cron: '0 16 28-31 * *'   # 1日 1:00 JST（0時の売上取り込みと重ならないよう1時間ずらす）
     - cron: '0 19 28-31 * *'   # 1日 4:00 JST
     - cron: '0 22 28-31 * *'   # 1日 7:00 JST
+  # 保険（2026-12-01 彩さん「はい」）：GitHubの予約実行が遅れた日（12/1は15:24まで動かなかった）のために、
+  # cron-job.org から毎月1日 8:00 JST にこの合図を送って起動する。予約と同じ扱い（1日だけ・作ってあれば何もしない）
+  repository_dispatch:
+    types: [birthdays-tick]
   workflow_dispatch:
     inputs:
       month:
@@ -30,7 +34,7 @@ jobs:
       - name: 日本時間で1日か確かめる
         id: day
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(TZ=Asia/Tokyo date +%d)" != "01" ]; then
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [ "$(TZ=Asia/Tokyo date +%d)" != "01" ]; then
             echo "go=no" >> $GITHUB_OUTPUT; echo "今日は1日ではないので何もしません"
           else
             echo "go=yes" >> $GITHUB_OUTPUT
@@ -68,13 +72,13 @@ jobs:
           M="${{ github.event.inputs.month }}"
           [ -z "$M" ] && M=$(TZ=Asia/Tokyo date +%Y-%m)
           SKIP=""
-          [ "${{ github.event_name }}" = "schedule" ] && SKIP="--skip-if-done"
+          [ "${{ github.event_name }}" != "workflow_dispatch" ] && SKIP="--skip-if-done"
           [ "${{ github.event.inputs.dry }}" = "true" ] && SKIP="$SKIP --dry"
           python3 fetch_birthdays.py "$M" $SKIP 2>&1 | tee -a out.txt
 
       # 1時・4時の失敗は次の回がやり直すので知らせない。7時以降（9時に間に合わない恐れ）と手動実行だけ🚨
       - name: 7時の回でも作れなかったときLINEで知らせる
-        if: failure() && github.event.inputs.dry != 'true' && (github.event_name != 'schedule' || steps.hour.outputs.late == 'yes')
+        if: failure() && github.event.inputs.dry != 'true' && (github.event_name == 'workflow_dispatch' || steps.hour.outputs.late == 'yes')
         env:
           LINE_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
