@@ -21,6 +21,7 @@ const SH_MENUS    = 'メニューマスタ';
 const SH_STAFF    = 'スタッフ';
 const SH_SETTINGS = '設定';
 const SH_ALLOWANCE = '特別日当';
+const SH_REFUND   = '返金';       // 返金の記録。返金した月の税理士用CSVにマイナスで出す（2026-12-01 彩さん）
 const SH_INHOUSE  = '黒木施術';   // うらかたさんに入れない施術（彩さんへの施術）。売上ではなく施術インセンティブだけに効く（2026-11-26 彩さん。名前は「黒木施術」）
 const SH_ARCHIVE  = 'アーカイブ';
 
@@ -131,6 +132,9 @@ function handle(params, body) {
       case 'saveInhouse':     result = saveInhouse(d);             break;
       case 'getInhouse':      result = getInhouse(params);         break;
       case 'deleteInhouse':   result = deleteInhouse(d);           break;
+      case 'saveRefund':      result = saveRefund(d);              break;
+      case 'getRefund':       result = getRefund(params);          break;
+      case 'deleteRefund':    result = deleteRefund(d);            break;
       case 'saveStock':       result = saveStock(d);               break;
       case 'saveStocks':      result = saveStocks(d);              break;
       case 'getStocks':       result = getStocks(params);          break;
@@ -198,6 +202,7 @@ function initSheets() {
     [SH_SETTINGS, ['キー','値']],
     [SH_ALLOWANCE,['日当ID','日付','氏名','金額','理由','メモ','登録日時']],
     [SH_INHOUSE,  ['施術ID','日付','担当者','受けた人','施術内容','数量','メモ','登録日時']],
+    [SH_REFUND,   ['返金ID','当初売上日','返金日','顧客名','返金方法','金額','税率','登録日時']],
     [SH_ARCHIVE,  ['削除日時','シート','内容']]
   ];
   defs.forEach(function (def) {
@@ -833,6 +838,62 @@ function getSummary(month) {
            byStaff: byStaff, stock: stockSum, count: items.length };
 }
 
+// ─── 返金（2026-12-01 彩さん「返金があった時にCSVに反映されないから、それを入力する欄を」）───
+// うらかたさんには返金の記録が無いので、ここに手で入れる。金額は返金した税込の額。
+// 返金した月の税理士用CSVに、返金日の行としてマイナスで出す。売上（会計・明細）は書き換えない。
+const REFUND_HEAD = ['返金ID','当初売上日','返金日','顧客名','返金方法','金額','税率','登録日時'];
+/** 税込から税抜へ戻す。売上は 税込＝floor(税抜×(1+税率)) なので、逆は ceil（10,497÷1.08→9,720）。浮動小数の誤差は1/1000で丸めてから */
+function netOfGross_(gross, rate) {
+  return Math.ceil(Math.round(gross / (1 + rate / 100) * 1000) / 1000);
+}
+function saveRefund(d) {
+  return withLock_(function () {
+    const orig = ymd_(d.origDate), date = ymd_(d.date);
+    if (!orig) throw new Error('当初の売上の日付を入れてください');
+    if (!date) throw new Error('返金の日付を入れてください');
+    const customer = String(d.customer || '').trim();
+    if (!customer) throw new Error('お客様の名前を入れてください');
+    if (PAY_METHODS.indexOf(d.method) === -1) throw new Error('返金方法を選んでください');
+    const amount = Math.floor(Number(d.amount) || 0);
+    if (amount <= 0) throw new Error('金額を入れてください');
+    const rate = Number(d.taxRate);
+    if (rate !== 8 && rate !== 10) throw new Error('税率を選んでください');
+    const s = sh(SH_REFUND);
+    if (s.getLastRow() === 0) { s.appendRow(REFUND_HEAD); s.setFrozenRows(1); }
+    const id = newId_('R');
+    s.appendRow([id, orig, date, customer, d.method, amount, rate, nowStr_()]);
+    return { created: true, id: id };
+  });
+}
+/** 返金日がその月のもの。{id, origDate, date, customer, method, amount(税込), taxRate, net(税抜)} */
+function getRefund(params) {
+  const month = (params && params.month) || '';
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss.getSheetByName(SH_REFUND)) return [];
+  return readSheet_(SH_REFUND).filter(function (r) {
+    const dt = ymd_(r['返金日']);
+    return dt && (month ? dt.slice(0, 7) === month : true);
+  }).map(function (r) {
+    const amount = Number(r['金額']) || 0, rate = Number(r['税率']) || 0;
+    return { id: r['返金ID'], origDate: ymd_(r['当初売上日']), date: ymd_(r['返金日']), customer: r['顧客名'],
+             method: r['返金方法'], amount: amount, taxRate: rate, net: netOfGross_(amount, rate) };
+  }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+}
+function deleteRefund(d) {
+  return withLock_(function () {
+    const s = sh(SH_REFUND);
+    const vals = s.getLastRow() > 1 ? s.getRange(2, 1, s.getLastRow() - 1, s.getLastColumn()).getValues() : [];
+    for (let i = 0; i < vals.length; i++) {
+      if (String(vals[i][0]) === String(d.id)) {
+        sh(SH_ARCHIVE).appendRow([nowStr_(), SH_REFUND, JSON.stringify(vals[i])]);
+        s.deleteRow(i + 2);
+        return { deleted: true };
+      }
+    }
+    throw new Error('見つかりません');
+  });
+}
+
 // ─── インセンティブ自動計算（報酬規定2025-04-03準拠）─────────
 function getIncentive(month) {
   if (!month) month = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM');
@@ -1173,16 +1234,24 @@ function exportCsv(month) {
 
   // 備考はCSVに出さない（2026-09-21 彩さん「備考欄（K列）は不要」）
   const rows = [['日付', '顧客名', '担当者', '種別', '名称', '数量', '税率', '税抜金額', '税込金額', '支払方法']];
+  const data = [];
   // 0円の行（コースの消化など）は税理士さんに渡す売上ではないので出さない（2026-09-21 彩さん）
   all.items.filter(function (r) { return ymd_(r['日付']).slice(0, 7) === month && (Number(r['税抜金額']) || 0) !== 0; })
-    .sort(function (a, b) { return ymd_(a['日付']) < ymd_(b['日付']) ? -1 : 1; })
     .forEach(function (r) {
       const h = saleById[String(r['会計ID'])] || {};
-      rows.push([ymd_(r['日付']), h['顧客名'] || '', r['担当者'] || '', r['種別'], r['名称'],
+      data.push([ymd_(r['日付']), h['顧客名'] || '', r['担当者'] || '', r['種別'], r['名称'],
                  Number(r['数量']) || 1, (Number(r['税率']) || 0) + '%',
                  yen_(r['税抜金額']), yen_(r['税込金額']),
                  (payBySale[String(r['会計ID'])] || []).join(' / ')]);
     });
+  // 返金は返金した日の行としてマイナスで出す（2026-12-01 彩さん）。名称に当初の売上日を書く
+  getRefund({ month: month }).forEach(function (f) {
+    const md = f.origDate.slice(5).replace('-', '/');
+    data.push([f.date, f.customer, '', '返金', '返金（' + md + 'の売上）', 1, f.taxRate + '%',
+               yen_(-f.net), yen_(-f.amount), f.method + ' ' + yen_(-f.amount) + '（返金）']);
+  });
+  data.sort(function (a, b) { return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); });
+  data.forEach(function (r) { rows.push(r); });
 
   // 在庫払出は売上ではないのでCSVには出さない（2026-09-19 彩さん）。画面の在庫払出タブで見る
   const body = rows.map(function (r) {

@@ -93,6 +93,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
     <button data-t="bday">誕生日</button>
     <button data-t="allow">日当</button>
     <button data-t="inhouse">黒木施術</button>
+    <button data-t="refund">返金</button>
     <button data-t="take">棚卸し</button>
     <button data-t="sum">税理士用</button>
     <button data-t="conf">設定</button>
@@ -180,6 +181,32 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
   </div>
 </section>
 
+<!-- ══ 返金 ══ -->
+<section id="refund">
+  <div class="card">
+    <h2>返金を記録する</h2>
+    <div class="mini" style="margin-bottom:8px">うらかたさんには返金が残らないので、ここに入れます。返金の日付の月の税理士用CSVにマイナスの行で出ます</div>
+    <div class="row">
+      <div><label>当初の売上の日付</label><input type="date" id="r_orig"></div>
+      <div><label>返金の日付</label><input type="date" id="r_date"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div><label>お客様の名前</label><input type="text" id="r_customer" placeholder="例：山田花子"></div>
+      <div><label>返金方法</label><select id="r_method"></select></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div><label>金額（税込）</label><input type="text" inputmode="numeric" id="r_amount" placeholder="例：33000"></div>
+      <div><label>税率</label><select id="r_tax"><option value="10">10%</option><option value="8">8%</option></select></div>
+    </div>
+    <button class="btn wide" id="btnSaveRefund" style="margin-top:10px">登録する</button>
+  </div>
+  <div class="card">
+    <h2><span>登録した分</span><button class="btn ghost sm" id="btnReloadRefund">更新</button></h2>
+    <div class="row"><div><select id="r_month"></select></div></div>
+    <div id="refundList" style="margin-top:10px"></div>
+  </div>
+</section>
+
 <!-- ══ 集計 ══ -->
 <section id="sum">
   <div class="card">
@@ -230,7 +257,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 
 <script>
 // ★デプロイ後にGASウェブアプリのURLを貼る
-const BUILD = '20261126155650';   // commit時に hooks/pre-commit が日時に書き換える（build.txt と同じ値）
+const BUILD = '20261201121735';   // commit時に hooks/pre-commit が日時に書き換える（build.txt と同じ値）
 // GitHub Pages は10分間ブラウザに古い版を使わせるので、新しい版が出ていたら自分で読み直す（2026-10-02 彩さん「なってない」）
 async function checkBuild(){
   try{
@@ -330,6 +357,7 @@ $$('nav button').forEach(b => b.onclick = () => {
   $$('section').forEach(s=>s.classList.remove('on')); $('#'+b.dataset.t).classList.add('on');
   if(b.dataset.t==='allow') loadAllowances();
   if(b.dataset.t==='inhouse') loadInhouse();
+  if(b.dataset.t==='refund') loadRefund();
   if(b.dataset.t==='unpaid') loadUnpaid();
   if(b.dataset.t==='bday') loadBirthdays();
   if(b.dataset.t==='take') loadStocktake();
@@ -795,6 +823,41 @@ async function removeInhouse(id){
   try{ await api('deleteInhouse',{id}); toast('削除しました'); loadInhouse(); }
   catch(e){ toast(e.message); }
 }
+// ─── 返金（返金した月の税理士用CSVにマイナスで出す・2026-12-01 彩さん）───
+$('#btnSaveRefund').onclick = () => busy($('#btnSaveRefund'), '登録しています…', async () => {
+  const d = { origDate:$('#r_orig').value, date:$('#r_date').value, customer:$('#r_customer').value.trim(),
+              method:$('#r_method').value, amount:Number(String($('#r_amount').value).replace(/[^0-9]/g,''))||0,
+              taxRate:Number($('#r_tax').value) };
+  if(!d.origDate) return toast('当初の売上の日付を入れてください');
+  if(!d.date) return toast('返金の日付を入れてください');
+  if(!d.customer) return toast('お客様の名前を入れてください');
+  if(!d.amount) return toast('金額を入れてください');
+  try{ await api('saveRefund', d); toast('登録しました');
+    $('#r_customer').value=''; $('#r_amount').value=''; $('#r_orig').value='';
+    if($('#r_month').value !== d.date.slice(0,7)) fillMonths($('#r_month'), d.date.slice(0,7));
+    loadRefund();
+  }catch(e){ toast(e.message); }
+});
+$('#btnReloadRefund').onclick = () => busy($('#btnReloadRefund'), '…', loadRefund);
+$('#r_month').onchange = loadRefund;
+async function loadRefund(){
+  const month = $('#r_month').value;
+  $('#refundList').innerHTML = '<div class="mini">読み込み中…</div>';
+  try{
+    const rows = await api('getRefund', {}, month?{month}:{});
+    if(!rows.length){ $('#refundList').innerHTML='<div class="mini">まだありません</div>'; return; }
+    $('#refundList').innerHTML = `<table><tr><th>返金日</th><th>お客様</th><th>当初の売上</th><th>返金方法</th><th class="n">金額（税込）</th><th></th></tr>`
+      + rows.map(r=>`<tr><td>${esc(r.date.slice(5))}</td><td>${esc(r.customer)}</td><td>${esc(r.origDate.slice(5))}</td>
+        <td>${esc(r.method)}</td><td class="n">${yen(r.amount)}<span class="mini">（${r.taxRate}%・税抜${yen(r.net)}）</span></td>
+        <td style="white-space:nowrap"><button class="del" onclick="removeRefund('${r.id}')">削除</button></td></tr>`).join('')
+      + `</table><div class="mini" style="margin-top:6px">この月の税理士用CSVに、返金日の行としてマイナスで出ます</div>`;
+  }catch(e){ $('#refundList').innerHTML=`<div class="ng">${esc(e.message)}</div>`; }
+}
+async function removeRefund(id){
+  if(!confirm('削除しますか')) return;
+  try{ await api('deleteRefund',{id}); toast('削除しました'); loadRefund(); }
+  catch(e){ toast(e.message); }
+}
 // タイムカードにメモが入っている日（日当が自動で付かない日）を、登録済みかどうか付きで出す
 let MEMODAYS = [];
 async function loadMemoDays(month, rows, pre){
@@ -877,13 +940,14 @@ async function boot(silent){
     const incOnly = M.staff.filter(s=>s.incentive && s.name!=='黒木彩');
     $('#i_staff').innerHTML = (incOnly.length?incOnly:M.staff.filter(s=>s.name!=='黒木彩')).map(s=>opt(s.name)).join('');
     INHOUSE_KINDS = d.inhouseKinds || [];
+    $('#r_method').innerHTML = PAY_METHODS.map(opt).join('');
     $('#i_kind').innerHTML = INHOUSE_KINDS.map(k=>`<option value="${esc(k.kind)}">${esc(inhouseKindLabel(k.kind))}</option>`).join('');
     if(!silent){
       // URLに ?month=2026-08 が付いていればその月で開く（付いていなければ今月）
       const q = new URLSearchParams(location.search).get('month');
       const m = /^\d{4}-\d{2}$/.test(q || '') ? q : d.month;
-      fillMonths($('#p_month'), m); fillMonths($('#s_month'), m); fillMonths($('#a_month'), m); fillMonths($('#b_month'), m); fillMonths($('#i_month'), m);
-      $('#a_date').value = d.today; $('#i_date').value = d.today;
+      fillMonths($('#p_month'), m); fillMonths($('#s_month'), m); fillMonths($('#a_month'), m); fillMonths($('#b_month'), m); fillMonths($('#i_month'), m); fillMonths($('#r_month'), m);
+      $('#a_date').value = d.today; $('#i_date').value = d.today; $('#r_date').value = d.today;
     }
   }catch(e){ if(!silent) toast('接続できません：' + e.message, 5000); }
 }
