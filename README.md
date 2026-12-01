@@ -131,3 +131,9 @@
 ### お客様の名前の候補（2026-12-01 彩さん「うらかたさんから引っ張ってきて検索できるように」）
 - 名前の欄は、会計シート（毎晩うらかたさんから取り込んだ売上）の顧客名を候補に出す（`getCustomers`。最近の人が先・重複なし）
 - 当初の売上の日付を入れると、その日に売上があった人だけに絞って欄の下に並べる。その日に売上が無ければ全員から探す
+
+## 誕生日リストの保険起動（cron-job.org・2026-12-01）
+- GitHubの予約実行（1日 1時・4時・7時 JST）が遅れた日のために、cron-job.org のジョブ「ベモーレ誕生日リスト 保険起動」（ID 8983316）が毎月1日 8:00 JST に `repository_dispatch`（event_type `birthdays-tick`）を送る。Time zone は Asia/Tokyo、crontab `0 8 1 * *`
+- GitHub側は予約と同じ扱い（1日でなければ何もしない・その月の一覧が作ってあれば何もしない）。12/1 17:14 の TEST RUN で 204 → GitHub側が「もう作ってある」で終了するのを確認
+- 鍵は彩さんが作った Fine-grained PAT（名前 cron-job-bemolle-birthdays・期限なし・bemolle-sales の Contents: Read and write）。cron-job.org の Authorization ヘッダにだけ入っている。止めたい時は GitHub の Personal access tokens で削除
+- 売上取り込み（0時）と報酬明細（9時）には付けていない（2026-12-01 時点・要れば同じ鍵で足せる）
