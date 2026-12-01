@@ -1208,7 +1208,8 @@ function getSalary(month) {
 // CSVの金額は ¥9,720 の形で出す（彩さんが目で見るため。表計算ソフトは通貨として読む）
 function yen_(v) {
   const n = Number(v) || 0;
-  return '¥' + n.toLocaleString('ja-JP');
+  // 返金はマイナス。「¥-9,720」でなく「-¥9,720」と出す（2026-12-01）
+  return (n < 0 ? '-' : '') + '¥' + Math.abs(n).toLocaleString('ja-JP');
 }
 
 function csvCell_(v) {
