@@ -137,3 +137,9 @@
 - GitHub側は予約と同じ扱い（1日でなければ何もしない・その月の一覧が作ってあれば何もしない）。12/1 17:14 の TEST RUN で 204 → GitHub側が「もう作ってある」で終了するのを確認
 - 鍵は彩さんが作った Fine-grained PAT（名前 cron-job-bemolle-birthdays・期限なし・bemolle-sales の Contents: Read and write）。cron-job.org の Authorization ヘッダにだけ入っている。止めたい時は GitHub の Personal access tokens で削除
 - 売上取り込み（0時）と報酬明細（9時）には付けていない（2026-12-01 時点・要れば同じ鍵で足せる）
+
+## 税理士用CSVの自動保存（毎月5日・2026-12-07 彩さん）
+- `tax_csv.yml` が毎月5日 9:00 JST に `tax_csv.py <先月>` を動かし、画面の「CSVを出す」と同じ中身（exportCsv・UTF-8 BOM・返金の行も入る）を Google ドライブ **マイドライブ/☆山形さん共有/６期☆進行期/⑥売上表**（フォルダID `1qfLjxtQgFQqBZ24f6XyuenzKbf5_-KTh`・税理士の山形さんと共有）に `ベモーレ売上_YYYY-MM.csv` で置く。同じ名前があれば差し替え
+- 5日なのは「支払方法の入力が終わった後」（彩さん）。手で置き直すときは `gh workflow run tax_csv.yml -f month=2026-11 -f dry=false`（dry=true で置かずに件数だけ）
+- 0行なら置かずに止まり、失敗はLINE🚨。期が変わって置き場が変わるときは `TAX_CSV_FOLDER_ID` を直す
+- 初回：2026-12-07 22:55 に11月分（140行・返金1行）を置いた
