@@ -1,0 +1,52 @@
+name: 税理士用CSVをドライブに置く
+
+on:
+  schedule:
+    - cron: '0 0 5 * *'       # 毎月5日 9:00 JST（支払方法の入力が終わったあと・2026-12-07 彩さん「翌月5日に保存」）
+  workflow_dispatch:
+    inputs:
+      month:
+        description: '置く月（例 2026-11）。空なら先月'
+        required: false
+      dry:
+        description: 'true なら読むだけで置かない'
+        required: false
+        default: 'false'
+
+jobs:
+  csv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 置く月を決める（先月）
+        id: m
+        run: |
+          M="${{ github.event.inputs.month }}"
+          if [ -z "$M" ]; then
+            M=$(TZ=Asia/Tokyo date -d "$(TZ=Asia/Tokyo date +%Y-%m-01) -1 day" +%Y-%m)
+          fi
+          echo "month=$M" >> $GITHUB_OUTPUT
+          echo "置く月: $M"
+
+      # ⚠️ このリポジトリは公開。ログには件数だけを出し、お客様の名前は出さない
+      - name: CSVを作ってGoogleドライブ（☆山形さん共有/６期☆進行期/⑥売上表）に置く
+        env:
+          GOOGLE_TOKEN: ${{ secrets.GOOGLE_TOKEN }}
+          BEMOLLE_PIN: ${{ secrets.BEMOLLE_PIN }}
+        run: |
+          set -o pipefail
+          DRY=""
+          [ "${{ github.event.inputs.dry }}" = "true" ] && DRY="--dry"
+          python3 tax_csv.py "${{ steps.m.outputs.month }}" $DRY 2>&1 | tee out.txt
+
+      - name: 失敗したらLINEで知らせる
+        if: failure() && github.event.inputs.dry != 'true'
+        env:
+          LINE_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 notify_line.py "🚨 税理士用CSVがドライブに置けませんでした"
