@@ -6,14 +6,15 @@
 になっていた（幹細胞の施術は必ず「幹細胞1＋パック1」の組なのに、幹細胞だけになっていた）。
 システムの足し引きは合っていたので、見つけるには「売上の中身の組」を見るしかない。
 
-見るもの（うらかたさんは読むだけ・書き換えない）
+見るもの（うらかたさんは読むだけ・書き換えない。決まりは 2026-12-08 彩さん）
+  「プラペンの施術にパックは毎回使う。幹細胞を使うのはプラペン幹細胞体験か、幹細胞の入ったコースだけ」
   A. 売上の組の崩れ（今月＋先月の全会計を、来店日×お客様でまとめて見る）
-     ・プラペン幹細胞体験／幹細胞コースの消化 → 幹細胞1以上 と 幹細胞パック1以上 の両方が要る
-     ・幹細胞があるのにパックが無い
-     ・プラペン体験（幹細胞なし）なのにパックが無い
-  B. 直近2日の在庫調整（クイック編集・手動更新）でメモが空
+     ・プラペンの施術（プラペン◯◯の施術、プラペン／レモンボトル／幹細胞コース・プラペン福袋の消化）→ 幹細胞パック1以上が要る
+     ・幹細胞の施術（プラペン幹細胞体験・プラペン幹細胞定価・幹細胞コースの消化）→ 幹細胞1以上が要る
+     ・幹細胞が入っているのに、幹細胞の施術が無い（10/31の松田さんの形＝プラペン体験に幹細胞）
   C. 直近2日の売上削除（消した分の幹細胞・パックを入れ直したかの確認）
   D. 今の在庫数（記録用。LINEには出さない）
+  ※在庫調整のメモが空でも知らせない（彩さん「それはそれでOK」）。プラペンハンド体験はパックを使うか未確認なので対象外
 
 同じ崩れを毎晩知らせないよう、知らせた分の印（名前を含まない hash）を stock_state/seen.json に
 残す（GitHub Actions では actions/cache で持ち越す）。新しい崩れが出たときだけ 🚨 を出す。
@@ -54,39 +55,36 @@ def analyze(data, today=None):
     for (d, cust), lines in sorted(groups.items()):
         kan = sum(int(l.get('quantity') or 0) for l in lines if l.get('name') == KAN)
         pack = sum(int(l.get('quantity') or 0) for l in lines if l.get('name') == PACK)
-        needs_both = any(l.get('name') == 'プラペン幹細胞体験' for l in lines) or any(
-            l.get('isCourseRedemption') and str(l.get('name', '')).startswith('幹細胞') for l in lines)
-        pack_only = any(l.get('name') == 'プラペン体験' for l in lines)
+        names = [str(l.get('name') or '') for l in lines]
+        redeemed = [str(l.get('name') or '') for l in lines if l.get('isCourseRedemption')]
+        plapen = [n for n in names if n.startswith('プラペン') and 'ハンド' not in n and not n.startswith('プラペン福袋')] + \
+                 [n for n in redeemed if n.startswith(('プラペン', 'レモンボトル', '幹細胞'))]
+        kan_tx = [n for n in names if n in ('プラペン幹細胞体験', 'プラペン幹細胞定価')] + \
+                 [n for n in redeemed if n.startswith('幹細胞')]
         why = None
-        if needs_both and (kan < 1 or pack < 1):
-            why = f'幹細胞の施術なのに、{"幹細胞" if kan < 1 else ""}{"と" if kan < 1 and pack < 1 else ""}{"パック" if pack < 1 else ""}が入っていません'
-        elif kan >= 1 and pack < 1:
-            why = '幹細胞があるのにパックが入っていません'
-        elif pack_only and not needs_both and kan < 1 and pack < 1:
-            why = 'プラペン体験なのにパックが入っていません'
+        if plapen and pack < 1:
+            why = f'{plapen[0]}なのに幹細胞パックが入っていません'
+        elif kan_tx and kan < 1:
+            why = f'{kan_tx[0]}なのに幹細胞が入っていません'
+        elif kan >= 1 and not kan_tx:
+            why = '幹細胞が入っていますが、幹細胞を使う施術（幹細胞体験・幹細胞コース）がありません'
         if why:
             found.append({'key': f'A|{d}|{cust}|{why}',
                           'log': f'A {d} {mask(cust)}：{why}',
                           'line': f'・{d} {cust}様：{why}（幹細胞{kan}・パック{pack}）'})
 
-    # B・C. 直近2日の在庫調整と売上削除
+    # C. 直近2日の売上削除（在庫調整はメモが空でも知らせない）
     for item, recs in (data.get('history') or {}).items():
         for x in recs:
             at = str(x.get('occurredAt', ''))
             if at[:10] < since:
                 continue
             mt = x.get('moveType')
-            if mt == 'sale':
-                continue
             delta = x.get('delta')
             if mt == 'return' or '削除' in str(x.get('content', '')):
                 found.append({'key': f'C|{item}|{at}|{delta}',
                               'log': f'C {at} {item} 売上削除 {delta:+}',
                               'line': f'・{at} {item}の売上が消されています（{delta:+}）。消した分の幹細胞とパックを入れ直したか見てください'})
-            elif not str(x.get('memo') or '').strip():
-                found.append({'key': f'B|{item}|{at}|{delta}',
-                              'log': f'B {at} {item} 調整 {delta:+} メモなし',
-                              'line': f'・{at} {item}を{delta:+}調整していますが、メモが空です（納品・棚卸し・使用など理由を入れてください）'})
 
     # D. 今の在庫（記録用）
     for item, n in (data.get('stock') or {}).items():
