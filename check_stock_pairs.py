@@ -9,7 +9,7 @@
 見るもの（うらかたさんは読むだけ・書き換えない。決まりは 2026-12-08 彩さん）
   「プラペンの施術にパックは毎回使う。幹細胞を使うのはプラペン幹細胞体験か、幹細胞の入ったコースだけ」
   A. 売上の組の崩れ（今月＋先月の全会計を、来店日×お客様でまとめて見る）
-     ・プラペンの施術（プラペン◯◯の施術、プラペン／レモンボトル／幹細胞コース・プラペン福袋の消化）→ 幹細胞パック1以上が要る
+     ・プラペンの施術（プラペン◯◯の施術、プラペン福袋の購入日と消化、プラペン／レモンボトル／幹細胞コースの消化）→ 幹細胞パック1以上が要る
      ・幹細胞の施術（プラペン幹細胞体験・プラペン幹細胞定価・幹細胞コースの消化）→ 幹細胞1以上が要る
      ・幹細胞が入っているのに、幹細胞の施術が無い（10/31の松田さんの形＝プラペン体験に幹細胞）
   C. 直近2日の売上削除（消した分の幹細胞・パックを入れ直したかの確認）
@@ -57,7 +57,8 @@ def analyze(data, today=None):
         pack = sum(int(l.get('quantity') or 0) for l in lines if l.get('name') == PACK)
         names = [str(l.get('name') or '') for l in lines]
         redeemed = [str(l.get('name') or '') for l in lines if l.get('isCourseRedemption')]
-        plapen = [n for n in names if n.startswith('プラペン') and 'ハンド' not in n and not n.startswith('プラペン福袋')] + \
+        # プラペン福袋(2026年)は買った日も使った日もプラペンの施術（彩さん 12/8「これもパックが毎回必要」）
+        plapen = [n for n in names if n.startswith('プラペン') and 'ハンド' not in n] + \
                  [n for n in redeemed if n.startswith(('プラペン', 'レモンボトル', '幹細胞'))]
         kan_tx = [n for n in names if n in ('プラペン幹細胞体験', 'プラペン幹細胞定価')] + \
                  [n for n in redeemed if n.startswith('幹細胞')]
