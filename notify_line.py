@@ -15,7 +15,10 @@ def main():
         return
     head = sys.argv[1] if len(sys.argv) > 1 else '🚨 エラーが起きました'
     body = ''
-    if os.path.exists('out.txt'):
+    # 2つ目の引数に本文ファイルを渡せる（在庫の見張り stock_alert.txt など。ログの切れ端でなく本文そのもの）
+    if len(sys.argv) > 2 and os.path.exists(sys.argv[2]):
+        body = open(sys.argv[2], encoding='utf-8').read().strip()[:1800]
+    elif os.path.exists('out.txt'):
         # 失敗は最後の方に出るので、末尾を見せる
         body = open('out.txt', encoding='utf-8').read().strip()[-900:]
     if not body:

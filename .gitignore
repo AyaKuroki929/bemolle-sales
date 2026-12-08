@@ -3,3 +3,5 @@ out/
 *.csv
 sheetdata.json
 gas/コード.js
+stock_alert.txt
+stock_state/

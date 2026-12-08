@@ -83,6 +83,39 @@ jobs:
             python3 import_sales.py "out/urakata_$M.csv" ${{ steps.m.outputs.dry }} 2>&1 | tee -a out.txt
           done
 
+      # 幹細胞・幹細胞パックの在庫がずれる入力を、その日のうちに見つける（2026-12-08 彩さん「ずれが今後起きないように対策を」）
+      # うらかたさんは読むだけ。知らせた分の印（名前を含まない hash）は actions/cache で翌日へ持ち越す
+      - name: 在庫の見張りの印を前回から引き継ぐ
+        if: github.event.inputs.dry != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: stock_state
+          key: stock-state-${{ github.run_id }}
+          restore-keys: stock-state-
+
+      - name: 幹細胞・幹細胞パックの入力の組を見る
+        id: stock
+        if: github.event.inputs.dry != 'true'
+        continue-on-error: true
+        env:
+          URAKATA_EMAIL: ${{ secrets.URAKATA_EMAIL }}
+          URAKATA_PASSWORD: ${{ secrets.URAKATA_PASSWORD }}
+        run: python3 check_stock_pairs.py
+
+      - name: 在庫の見張りの印を残す
+        if: github.event.inputs.dry != 'true' && always()
+        uses: actions/cache/save@v4
+        with:
+          path: stock_state
+          key: stock-state-${{ github.run_id }}
+
+      - name: 在庫がずれる入力があればLINEで知らせる
+        if: github.event.inputs.dry != 'true' && hashFiles('stock_alert.txt') != ''
+        env:
+          LINE_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 notify_line.py "🚨 幹細胞・幹細胞パックの入力に在庫がずれる形があります" stock_alert.txt
+
       # ⚠️ このリポジトリは公開（GitHub Pages を使うため）。
       # お客様の名前が入るCSV・スクリーンショットは絶対に成果物として残さない。
       - name: 失敗したとき、名前を伏せた手がかりだけ残す
