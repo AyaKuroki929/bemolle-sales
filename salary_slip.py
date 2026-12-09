@@ -68,8 +68,8 @@ def round5(tin, tout):
 # 2026-11-30 彩さんが Bemolle/報酬明細 からここへ移した（「これからはここに保存して」）。旧ID 1AyzOSTECvuGdufRKoU8FdRFAQJCCMiRP
 PAYSLIP_FOLDER_ID = '1QzqS9Q7gbcbkkMrkWxQz_bjhfAS04Tmp'
 
-def upload_to_drive(path, folder_name='報酬明細'):
-    """Google ドライブ ＞ Bemolle ＞ スタッフ ＞ 業務委託 ＞ 報酬明細（PAYSLIP_FOLDER_ID）へ置く。同じ名前があれば差し替える"""
+def upload_to_drive(path, folder_name='報酬明細', fid=None):
+    """Google ドライブのフォルダ（既定は Bemolle ＞ スタッフ ＞ 業務委託 ＞ 報酬明細）へ置く。同じ名前があれば差し替える"""
     at = gtoken()
     H = {'Authorization': 'Bearer ' + at}
     def j(url, method='GET', body=None, headers=None):
@@ -77,10 +77,10 @@ def upload_to_drive(path, folder_name='報酬明細'):
         h = dict(H); h.update(headers or {})
         if isinstance(body, dict): h['Content-Type'] = 'application/json'
         return json.load(urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=h)))
-    fid = PAYSLIP_FOLDER_ID
+    fid = fid or PAYSLIP_FOLDER_ID
     chk = j(f'https://www.googleapis.com/drive/v3/files/{fid}?fields=id,name,trashed')
     if chk.get('trashed'):
-        raise SystemExit(f'⛔ 報酬明細フォルダ（{fid}）がゴミ箱にある。置き場所を確認してから実行する')
+        raise SystemExit(f'⛔ 置き場のフォルダ（{folder_name}・{fid}）がゴミ箱にある。置き場所を確認してから実行する')
     q2 = urllib.parse.urlencode({'q': f"name='{path.name}' and '{fid}' in parents and trashed=false", 'fields': 'files(id)'})
     old = j('https://www.googleapis.com/drive/v3/files?' + q2).get('files', [])
     boundary = 'xxBOUNDARYxx'
@@ -95,6 +95,49 @@ def upload_to_drive(path, folder_name='報酬明細'):
         r = j('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', 'POST', body, hdr)
     print(f'Googleドライブ「{folder_name}」に置きました: {r.get("webViewLink", "")}')
     return r
+
+
+# 税理士（山形さん）との共有フォルダにも写しを置く（2026-12-09 彩さん「有加さんの明細も自動保存するようにして
+# 7期目にはまた別のフォルダができるので同じルールで」）。
+# 置き場＝☆山形さん共有 ＞ ◯期のフォルダ ＞ ④給与明細 ＞ 業務委託スタッフ ＞ ◯月（明細の対象月）。
+# 期は9月始まり（6期＝2026年9月〜2027年8月）。期のフォルダは名前の先頭の数字（全角も可）＋「期」で探す。
+# 月のフォルダが無ければ作る。期・④給与明細・業務委託スタッフが無ければ止めて🚨（黙って置き損ねない）。
+TAX_SHARE_ROOT_ID = '1_XX2vvsMZh7iUoneO72qbo6do7iIRlxv'
+
+def period_of(month):
+    y, m = int(month[:4]), int(month[5:7])
+    return (y - 2020) if m >= 9 else (y - 2021)
+
+def tax_share_month_folder(month):
+    at = gtoken()
+    H = {'Authorization': 'Bearer ' + at}
+    def children(pid):
+        q = urllib.parse.urlencode({'q': f"'{pid}' in parents and trashed=false and mimeType='application/vnd.google-apps.folder'",
+                                    'fields': 'files(id,name)', 'pageSize': 200})
+        return json.load(urllib.request.urlopen(urllib.request.Request('https://www.googleapis.com/drive/v3/files?' + q, headers=H)))['files']
+    def one(pid, pred, label):
+        hit = [f for f in children(pid) if pred(f['name'])]
+        if len(hit) != 1:
+            raise SystemExit(f'⛔ 山形さん共有フォルダの「{label}」が {len(hit)} 個見つかった（1個のはず）。置き場所を確認する')
+        return hit[0]['id']
+    n = period_of(month)
+    z = str.maketrans('０１２３４５６７８９', '0123456789')
+    def is_period(name):
+        mm = re.match(r'\s*([0-9０-９]+)期', name)
+        return bool(mm) and int(mm.group(1).translate(z)) == n
+    pid = one(TAX_SHARE_ROOT_ID, is_period, f'{n}期')
+    kid = one(pid, lambda x: '給与明細' in x, f'{n}期の④給与明細')
+    sid = one(kid, lambda x: x.strip() == '業務委託スタッフ', '業務委託スタッフ')
+    mname = f'{int(month[5:7])}月'
+    hit = [f for f in children(sid) if f['name'].strip() == mname]
+    if len(hit) > 1:
+        raise SystemExit(f'⛔ 業務委託スタッフの「{mname}」が {len(hit)} 個ある。置き場所を確認する')
+    if hit:
+        return hit[0]['id'], f'{n}期/④給与明細/業務委託スタッフ/{mname}'
+    body = json.dumps({'name': mname, 'mimeType': 'application/vnd.google-apps.folder', 'parents': [sid]}).encode()
+    r = json.load(urllib.request.urlopen(urllib.request.Request('https://www.googleapis.com/drive/v3/files?fields=id',
+                  data=body, method='POST', headers=dict(H, **{'Content-Type': 'application/json'}))))
+    return r['id'], f'{n}期/④給与明細/業務委託スタッフ/{mname}（作成）'
 
 
 def yen(n):
@@ -253,6 +296,8 @@ def main():
     total = sum(t['amount'] for t in tc) + sum(e['amount'] for e in extras) + inc['total']
     print(f'作成: {out}')
     upload_to_drive(out)
+    sfid, slabel = tax_share_month_folder(month)
+    upload_to_drive(out, folder_name='山形さん共有 ' + slabel, fid=sfid)
     print(f'  日当 {sum(t["amount"] for t in tc):,} + 特別日当 {sum(e["amount"] for e in extras):,} '
           f'+ インセンティブ {inc["total"]:,} = {total:,}円（明細 {len(inc["detail"])}行）')
 
