@@ -92,6 +92,9 @@ jobs:
           key: stock-state-${{ github.run_id }}
           restore-keys: stock-state-
 
+      - name: 見張りの判定を作り物の売上で試す（食い違えば止める）
+        run: python3 test_check_stock_pairs.py
+
       - name: 幹細胞・幹細胞パックの入力の組を見る
         id: stock
         continue-on-error: true
