@@ -2,7 +2,7 @@ name: 山形さん共有に新しい期のフォルダを作る
 
 on:
   schedule:
-    - cron: '0 0 25 9 *'      # 毎年9月25日 9:00 JST（前の期と同じ形で「{N}期」を作る）
+    - cron: '0 0 25 8 *'      # 毎年8月25日 9:00 JST（9月から始まる次の期の「{N}期」を、前の期と同じ形で作る）
   workflow_dispatch:
     inputs:
       period:
