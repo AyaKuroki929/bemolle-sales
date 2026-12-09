@@ -1,0 +1,38 @@
+name: 山形さん共有に新しい期のフォルダを作る
+
+on:
+  schedule:
+    - cron: '0 0 25 9 *'      # 毎年9月25日 9:00 JST（前の期と同じ形で「{N}期」を作る）
+  workflow_dispatch:
+    inputs:
+      period:
+        description: '作る期（例 7）。空なら日付から決める'
+        required: false
+      dry:
+        description: 'true なら作る予定を見るだけ'
+        required: false
+        default: 'false'
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: 期のフォルダを作る
+        env:
+          GOOGLE_TOKEN: ${{ secrets.GOOGLE_TOKEN }}
+        run: |
+          ARGS=""
+          if [ -n "${{ github.event.inputs.period }}" ]; then ARGS="--period ${{ github.event.inputs.period }}"; fi
+          if [ "${{ github.event.inputs.dry }}" = "true" ]; then ARGS="$ARGS --dry"; fi
+          python3 make_period_folder.py $ARGS
+      - name: 失敗したらLINEで知らせる
+        if: failure()
+        env:
+          LINE_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 notify_line.py "🚨 山形さん共有に新しい期のフォルダを作れませんでした"

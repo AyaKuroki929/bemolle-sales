@@ -10,14 +10,15 @@
 """
 import json, sys, urllib.request, urllib.parse
 from pathlib import Path
-from salary_slip import app, gtoken
+from salary_slip import app, gtoken, tax_share_period_child
 
-# 置き場所はフォルダIDで固定：マイドライブ ＞ ☆山形さん共有 ＞ ６期☆進行期 ＞ ⑥売上表（山形さん＝税理士事務所と共有）
-TAX_CSV_FOLDER_ID = '1qfLjxtQgFQqBZ24f6XyuenzKbf5_-KTh'
+# 置き場所：マイドライブ ＞ ☆山形さん共有 ＞ その月の期のフォルダ ＞ ⑥売上表（山形さん＝税理士事務所と共有）。
+# 期は9月始まり（2026-09〜2027-08＝6期）で、名前の先頭の数字＋「期」で探す（2026-12-09 彩さん
+# 「山形さん共有フォルダに格納するものは指示なくても全てそうしてほしい」）。無ければ止めて🚨。
 HERE = Path(__file__).resolve().parent
 
 
-def upload_csv(path: Path):
+def upload_csv(path: Path, month: str):
     at = gtoken()
     H = {'Authorization': 'Bearer ' + at}
     def j(url, method='GET', body=None, headers=None):
@@ -25,7 +26,7 @@ def upload_csv(path: Path):
         h = dict(H); h.update(headers or {})
         if isinstance(body, dict): h['Content-Type'] = 'application/json'
         return json.load(urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=h)))
-    fid = TAX_CSV_FOLDER_ID
+    fid, _label = tax_share_period_child(month, lambda x: '売上表' in x, '⑥売上表')
     chk = j(f'https://www.googleapis.com/drive/v3/files/{fid}?fields=id,name,trashed')
     if chk.get('trashed'):
         raise SystemExit(f'⛔ 置き場のフォルダ（{fid}）がゴミ箱にある。置き場所を確認してから実行する')
@@ -65,7 +66,7 @@ def main():
     if dry:
         print('⚠️ 読むだけで置きません（dry）')
         return
-    upload_csv(path)
+    upload_csv(path, month)
 
 
 if __name__ == '__main__':

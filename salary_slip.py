@@ -108,6 +108,28 @@ def period_of(month):
     y, m = int(month[:4]), int(month[5:7])
     return (y - 2020) if m >= 9 else (y - 2021)
 
+def tax_share_period_child(month, match, label):
+    """☆山形さん共有 ＞ その月の期のフォルダ ＞ 名前が match に合う子フォルダ のIDを返す（無い・2つ以上なら止める）"""
+    at = gtoken()
+    H = {'Authorization': 'Bearer ' + at}
+    def children(pid):
+        q = urllib.parse.urlencode({'q': f"'{pid}' in parents and trashed=false and mimeType='application/vnd.google-apps.folder'",
+                                    'fields': 'files(id,name)', 'pageSize': 200})
+        return json.load(urllib.request.urlopen(urllib.request.Request('https://www.googleapis.com/drive/v3/files?' + q, headers=H)))['files']
+    n = period_of(month)
+    z = str.maketrans('０１２３４５６７８９', '0123456789')
+    def is_period(name):
+        mm = re.match(r'\s*([0-9０-９]+)期', name)
+        return bool(mm) and int(mm.group(1).translate(z)) == n
+    ps = [f for f in children(TAX_SHARE_ROOT_ID) if is_period(f['name'])]
+    if len(ps) != 1:
+        raise SystemExit(f'⛔ 山形さん共有フォルダの「{n}期」が {len(ps)} 個見つかった（1個のはず）。置き場所を確認する')
+    cs = [f for f in children(ps[0]['id']) if match(f['name'])]
+    if len(cs) != 1:
+        raise SystemExit(f'⛔ 「{ps[0]["name"]}」の「{label}」が {len(cs)} 個見つかった（1個のはず）。置き場所を確認する')
+    return cs[0]['id'], f'{ps[0]["name"]}/{cs[0]["name"]}'
+
+
 def tax_share_month_folder(month):
     at = gtoken()
     H = {'Authorization': 'Bearer ' + at}
