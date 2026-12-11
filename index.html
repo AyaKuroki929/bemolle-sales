@@ -258,7 +258,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 
 <script>
 // ★デプロイ後にGASウェブアプリのURLを貼る
-const BUILD = '20261209162509';   // commit時に hooks/pre-commit が日時に書き換える（build.txt と同じ値）
+const BUILD = '20261211144846';   // commit時に hooks/pre-commit が日時に書き換える（build.txt と同じ値）
 // GitHub Pages は10分間ブラウザに古い版を使わせるので、新しい版が出ていたら自分で読み直す（2026-10-02 彩さん「なってない」）
 async function checkBuild(){
   try{
@@ -873,7 +873,7 @@ async function removeRefund(id){
   try{ await api('deleteRefund',{id}); toast('削除しました'); loadRefund(); }
   catch(e){ toast(e.message); }
 }
-// タイムカードにメモが入っている日（日当が自動で付かない日）を、登録済みかどうか付きで出す
+// タイムカードにメモが入っている日を、登録済みかどうか付きで出す（登録は彩さんが手で）
 let MEMODAYS = [];
 async function loadMemoDays(month, rows, pre){
   try{
@@ -915,15 +915,14 @@ function pickMemoDay(i){
   $('#a_date').value = m.date;
   if([...$('#a_staff').options].some(o=>o.value===m.staff)) $('#a_staff').value = m.staff;
   if(!$('#a_memo').value.trim()) $('#a_memo').value = m.memo;
-  // 金額は 5分丸めの時間×600円 を自動で入れる（手で書き換えてよい・2026-10-13 彩さん）
-  const mn = round5mins(m.timeIn, m.timeOut);
-  $('#a_amount').value = mn ? Math.round(mn * HOURLY / 60).toLocaleString('ja-JP') : '';
-  $('#a_amount').focus(); $('#a_amount').select();
+  // 金額は自動で入れない（2026-12-11 彩さん「ここの自動計算は外して」。日当から引く日もあるので、彩さんが入れる）
+  $('#a_amount').value = '';
+  $('#a_amount').focus();
 }
 async function loadAllowances(){
   const month = $('#a_month').value;
   try{
-    // 先にメモの日を読む（読むと時給の日が自動登録される）→ そのあと登録済みを読む（2026-10-13）
+    // メモの日と登録済みを読む（2026-12-11 自動登録はやめた）
     let memo = []; try{ memo = await api('getMemoDays', {}, month?{month}:{}); }catch(e){}
     const rows = await api('getAllowances', {}, month?{month}:{});
     ALLOW_ROWS = rows;
