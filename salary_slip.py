@@ -199,7 +199,7 @@ def kind_of(label):
     return '施術'
 
 
-def build_html(staff, month, sal, inc, tc, extras, adjusts=(), note=''):
+def build_html(staff, month, sal, inc, tc, extras, adjusts=(), correction=''):
     y, m = month.split('-')
     detail = sorted(inc['detail'], key=lambda d: (d['date'], kind_of(d['label'])))
     by_day = collections.OrderedDict()
@@ -242,8 +242,8 @@ def build_html(staff, month, sal, inc, tc, extras, adjusts=(), note=''):
     adj_rows = ''.join(f'<tr><td>{a["memo"]}</td><td class="n">{yen(a["amount"])}</td></tr>' for a in adjusts)
     adj_html = (f'<h2>相殺（前の月の精算）</h2><table><tr><th>内容</th><th class="n">金額</th></tr>{adj_rows}'
                 f'<tr class="total"><td>相殺 合計</td><td class="n">{yen(adjust_total)}</td></tr></table>') if adjusts else ''
-    # 訂正＝出し直した明細に、どこが違っていたかを枠で書く（--note）
-    note_html = f'<h2>訂正</h2><div class="note">{note}</div>' if note else ''
+    # 訂正＝出し直した明細に、どこが違っていたかを枠で書く（--note）。⚠️上の行の「note」（内容の列）と別の名前にする（同じ名前で上書きされ、枠に品名が出た。2026-12-11）
+    note_html = f'<h2>訂正</h2><div class="note">{correction}</div>' if correction else ''
     today = datetime.date.today().strftime('%Y年%-m月%-d日')
 
     return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
