@@ -6,6 +6,9 @@
 売上日報のウェブアプリ（getSalary / getIncentive）とタイムカードから材料を取り、
 何に対していくら出ているかを1行ずつ並べる。出力は Google ドライブ ＞ Bemolle ＞ スタッフ ＞ 業務委託 ＞ 報酬明細（フォルダIDで固定）。
 --extra は、システムにまだ入っていない特別日当を手で足すとき用（無ければ不要）。
+--note "文" は出し直す明細に「訂正」の枠を付ける。--suffix "（訂正）" は前の明細を残して別の名前で保存する。
+「相殺」タブ（売上日報のスプレッドシート：対象月・氏名・金額・内容）の行は、その月の明細の最後に出て合計から引く・足す。
+日報メモがある日は、タイムカードに¥5,000が残っていても日当に数えない（2026-12-11 彩さん）。
 """
 import json, os, sys, urllib.request, urllib.parse, collections, datetime, re
 from pathlib import Path
@@ -32,17 +35,36 @@ def gtoken():
     return json.load(urllib.request.urlopen('https://oauth2.googleapis.com/token', d))['access_token']
 
 
+def sheet_values(ssid, rng, at):
+    u = f'https://sheets.googleapis.com/v4/spreadsheets/{ssid}/values/' + urllib.parse.quote(rng)
+    return json.load(urllib.request.urlopen(urllib.request.Request(u, headers={'Authorization': 'Bearer ' + at}))).get('values', [])
+
+
+def memo_days(staff, month, at):
+    """タイムカードの「日報メモ」に、その月・そのスタッフのメモがある日付の集まり（どんなメモでも）"""
+    out = set()
+    for r in sheet_values(TIMECARD_ID, "'日報メモ'!A2:C1000", at):
+        r = (r + [''] * 3)[:3]
+        d = str(r[0])[:10]
+        if d[:7] == month and str(r[1]) == staff and str(r[2]).strip():
+            out.add(d)
+    return out
+
+
 def timecard(staff, month):
     at = gtoken()
-    u = (f'https://sheets.googleapis.com/v4/spreadsheets/{TIMECARD_ID}/values/'
-         + urllib.parse.quote(f"'{staff}_{month}'!A1:D40"))
-    v = json.load(urllib.request.urlopen(urllib.request.Request(u, headers={'Authorization': 'Bearer ' + at}))).get('values', [])
+    v = sheet_values(TIMECARD_ID, f"'{staff}_{month}'!A1:D40", at)
+    # 日報メモがある日は、タイムカードに¥5,000が残っていても日当に数えない（その日の金額は彩さんが特別日当に入れる。
+    # 2026-12-11 彩さん「メモがある日は、どんなメモがあっても5000円は付けない」）
+    memo = memo_days(staff, month, at)
     out, times = [], {}
     for r in v[1:]:
         r = (r + [''] * 4)[:4]
         amt = int(re.sub(r'[^\d]', '', str(r[3])) or 0)
         if not r[0]:
             continue
+        if str(r[0])[:10] in memo:
+            amt = 0
         if amt:
             out.append({'date': str(r[0])[:10], 'in': r[1], 'out': r[2], 'amount': amt})
         elif r[1] or r[2]:
@@ -177,7 +199,7 @@ def kind_of(label):
     return '施術'
 
 
-def build_html(staff, month, sal, inc, tc, extras):
+def build_html(staff, month, sal, inc, tc, extras, adjusts=(), note=''):
     y, m = month.split('-')
     detail = sorted(inc['detail'], key=lambda d: (d['date'], kind_of(d['label'])))
     by_day = collections.OrderedDict()
@@ -193,7 +215,8 @@ def build_html(staff, month, sal, inc, tc, extras):
 
     daily_total = sum(t['amount'] for t in tc)
     extra_total = sum(e['amount'] for e in extras)
-    grand = daily_total + extra_total + inc['total']
+    adjust_total = sum(a['amount'] for a in adjusts)
+    grand = daily_total + extra_total + inc['total'] + adjust_total
 
     rows = []
     for day, ds in by_day.items():
@@ -215,6 +238,12 @@ def build_html(staff, month, sal, inc, tc, extras):
                         f'<td class="n">{yen(d["amount"]) if d["amount"] else "—"}</td></tr>')
     tc_rows = ''.join(f'<tr><td>{md(t["date"])}</td><td>{t["in"]}〜{t["out"]}</td><td class="n">{yen(t["amount"])}</td></tr>' for t in tc)
     ex_rows = ''.join(f'<tr><td>{md(e["date"])}</td><td>{e["memo"]}</td><td class="n">{yen(e["amount"])}</td></tr>' for e in extras)
+    # 相殺＝前の月の明細の間違いを、この月の最後で精算する（マイナスは引く）。「相殺」タブの行がそのまま出る
+    adj_rows = ''.join(f'<tr><td>{a["memo"]}</td><td class="n">{yen(a["amount"])}</td></tr>' for a in adjusts)
+    adj_html = (f'<h2>相殺（前の月の精算）</h2><table><tr><th>内容</th><th class="n">金額</th></tr>{adj_rows}'
+                f'<tr class="total"><td>相殺 合計</td><td class="n">{yen(adjust_total)}</td></tr></table>') if adjusts else ''
+    # 訂正＝出し直した明細に、どこが違っていたかを枠で書く（--note）
+    note_html = f'<h2>訂正</h2><div class="note">{note}</div>' if note else ''
     today = datetime.date.today().strftime('%Y年%-m月%-d日')
 
     return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
@@ -232,6 +261,7 @@ tr.day td{{background:#f6efe9;font-weight:700;border-bottom:1px solid #d9cfc8}}
 .mini{{color:#888;font-size:10px}}
 .total td{{font-size:14px;font-weight:700;background:#f6efe9;border-top:2px solid #b07a80}}
 .box{{display:flex;gap:12px}} .box>div{{flex:1}}
+.note{{border:1px solid #b07a80;background:#fff7f5;border-radius:6px;padding:8px 12px;white-space:pre-wrap;line-height:1.7}}
 </style></head><body>
 <h1>報酬明細　{y}年{int(m)}月分</h1>
 <div class="sub">{staff} 様　／　株式会社紫妃彩　Beauty Salon Bemolle　／　発行日 {today}</div>
@@ -241,8 +271,10 @@ tr.day td{{background:#f6efe9;font-weight:700;border-bottom:1px solid #d9cfc8}}
 <tr><td>日当（出勤 {len(tc)}日 × ¥5,000）</td><td class="n">{yen(daily_total)}</td></tr>
 {''.join(f'<tr><td>特別日当（{md(e["date"])} {e["memo"]}）</td><td class="n">{yen(e["amount"])}</td></tr>' for e in extras)}
 <tr><td>インセンティブ</td><td class="n">{yen(inc['total'])}</td></tr>
+{''.join(f'<tr><td>相殺（{a["memo"]}）</td><td class="n">{yen(a["amount"])}</td></tr>' for a in adjusts)}
 <tr class="total"><td>お支払い合計</td><td class="n">{yen(grand)}</td></tr>
 </table>
+{note_html}
 
 <h2>インセンティブの内訳</h2>
 <div class="box">
@@ -270,13 +302,24 @@ tr.day td{{background:#f6efe9;font-weight:700;border-bottom:1px solid #d9cfc8}}
 <div><h2>出勤（日当）</h2><table><tr><th>日付</th><th>時間</th><th class="n">日当</th></tr>{tc_rows}</table></div>
 <div>{'<h2>特別日当</h2><table><tr><th>日付</th><th>内容</th><th class="n">金額</th></tr>'+ex_rows+'</table>' if extras else ''}</div>
 </div>
+{adj_html}
 </body></html>"""
 
 
+def opt(name, default=''):
+    """--name 値 の形の引数（値は1つ）"""
+    if name in sys.argv and sys.argv.index(name) + 1 < len(sys.argv):
+        return sys.argv[sys.argv.index(name) + 1]
+    return default
+
+
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    skip = {opt('--note'), opt('--suffix')} - {''}
+    args = [a for a in sys.argv[1:] if not a.startswith('--') and a not in skip]
     month = args[0] if args else datetime.date.today().strftime('%Y-%m')
     staff = args[1] if len(args) > 1 else '中田有加'
+    note = opt('--note')        # 訂正の但し書き（出し直す時）
+    suffix = opt('--suffix')    # ファイル名の末尾（例「（訂正）」＝前の明細を残して別の名前で保存）
     extras = []
     if '--extra' in sys.argv:
         for spec in sys.argv[sys.argv.index('--extra') + 1:]:
@@ -290,6 +333,7 @@ def main():
     for a in sal.get('allowances', []):
         if a.get('staff') == staff:
             extras.append({'date': a['date'], 'amount': int(a['amount']), 'memo': a.get('memo') or a.get('reason', '')})
+    adjusts = [a for a in sal.get('adjustments', []) if a.get('staff') == staff]
     tc, tc_times = timecard(staff, month)
     # タイムカードに打刻がある特別日当の日は、5分単位に丸めた時間を内容へ添える
     # （打刻が無い日＝研修などはそのまま。2026-10-12 彩さん）
@@ -300,14 +344,14 @@ def main():
             if span and span not in e['memo']:
                 e['memo'] = (e['memo'] + ' ' if e['memo'] else '') + f'（{span}）'
 
-    html = build_html(staff, month, sal, inc, tc, extras)
+    html = build_html(staff, month, sal, inc, tc, extras, adjusts, note)
     # 置き場所は Google ドライブの「報酬明細」フォルダ（PCを閉じていても毎月1日に自動で作るため。
     # 2026-09-21 彩さん「10月1日に作ってOK　PC閉じてても作る？」）。
     # 2026-10-13 iCloud をやめて Google ドライブに一本化（彩さん「全てGoogleドライブに引っ越す」）。
     # PDFは作業用に out/ に作り、置き場所は upload_to_drive の Google ドライブ ＞ Bemolle ＞ スタッフ ＞ 業務委託 ＞ 報酬明細 だけ
     out_dir = Path('out')
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f'{staff}_{month[:4]}年{int(month[5:])}月_報酬明細.pdf'
+    out = out_dir / f'{staff}_{month[:4]}年{int(month[5:])}月_報酬明細{suffix}.pdf'
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = p.chromium.launch()
@@ -315,13 +359,13 @@ def main():
         pg.set_content(html, wait_until='load')
         pg.pdf(path=str(out), format='A4', print_background=True)
         b.close()
-    total = sum(t['amount'] for t in tc) + sum(e['amount'] for e in extras) + inc['total']
+    total = sum(t['amount'] for t in tc) + sum(e['amount'] for e in extras) + inc['total'] + sum(a['amount'] for a in adjusts)
     print(f'作成: {out}')
     upload_to_drive(out)
     sfid, slabel = tax_share_month_folder(month)
     upload_to_drive(out, folder_name='山形さん共有 ' + slabel, fid=sfid)
     print(f'  日当 {sum(t["amount"] for t in tc):,} + 特別日当 {sum(e["amount"] for e in extras):,} '
-          f'+ インセンティブ {inc["total"]:,} = {total:,}円（明細 {len(inc["detail"])}行）')
+          f'+ インセンティブ {inc["total"]:,} + 相殺 {sum(a["amount"] for a in adjusts):,} = {total:,}円（明細 {len(inc["detail"])}行）')
 
 
 if __name__ == '__main__':

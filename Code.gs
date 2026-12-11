@@ -21,6 +21,7 @@ const SH_MENUS    = 'メニューマスタ';
 const SH_STAFF    = 'スタッフ';
 const SH_SETTINGS = '設定';
 const SH_ALLOWANCE = '特別日当';
+const SH_ADJUST = '相殺';       // 前の月の払い過ぎ・不足を、その月の明細の最後で引く・足す（2026-12-11 彩さん）
 const SH_REFUND   = '返金';       // 返金の記録。返金した月の税理士用CSVにマイナスで出す（2026-12-01 彩さん）
 const SH_INHOUSE  = '黒木施術';   // うらかたさんに入れない施術（彩さんへの施術）。売上ではなく施術インセンティブだけに効く（2026-11-26 彩さん。名前は「黒木施術」）
 const SH_ARCHIVE  = 'アーカイブ';
@@ -202,6 +203,7 @@ function initSheets() {
     [SH_STAFF,    ['氏名','インセンティブ対象','表示順','有効']],
     [SH_SETTINGS, ['キー','値']],
     [SH_ALLOWANCE,['日当ID','日付','氏名','金額','理由','メモ','登録日時']],
+    [SH_ADJUST,   ['対象月','氏名','金額','内容','登録日時']],
     [SH_INHOUSE,  ['施術ID','日付','担当者','受けた人','施術内容','数量','メモ','登録日時']],
     [SH_REFUND,   ['返金ID','当初売上日','返金日','顧客名','返金方法','金額','税率','登録日時']],
     [SH_ARCHIVE,  ['削除日時','シート','内容']]
@@ -1139,6 +1141,36 @@ function memoDaysList_(month) {
 }
 
 // ─── タイムカードから日当を読む ────────────────────────
+/** タイムカードの「日報メモ」に、その月・そのスタッフのメモがある日付 → true。読めない時は空 */
+function memoDateSet_(month, staff) {
+  const set = {};
+  try {
+    const sheet = SpreadsheetApp.openById(TIMECARD_ID).getSheetByName('日報メモ');
+    if (!sheet || sheet.getLastRow() <= 1) return set;
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues().forEach(function (r) {
+      const d = ymd_(r[0]);
+      if (d && d.slice(0, 7) === month && String(r[1] || '') === staff && String(r[2] || '').trim()) set[d] = true;
+    });
+  } catch (e) {}
+  return set;
+}
+
+/** 「相殺」タブ（対象月・氏名・金額・内容）から、その月の行を返す。金額はマイナスで引く。
+ *  前の月の明細の間違いを、次の月の明細の最後で精算する枠（2026-12-11 彩さん「12月支給の11月分から相殺する」） */
+function getAdjustments_(month) {
+  const s = sh(SH_ADJUST);
+  if (s.getLastRow() === 0) {
+    s.appendRow(['対象月', '氏名', '金額', '内容', '登録日時']);
+    s.getRange(1, 1, 1, 5).setFontWeight('bold').setBackground('#f3f0ea');
+    s.setFrozenRows(1);
+    return [];
+  }
+  return readSheet_(SH_ADJUST).map(function (r) {
+    return { month: ymd_(r['対象月']).slice(0, 7), staff: String(r['氏名'] || ''),
+             amount: Number(String(r['金額']).replace(/[^0-9-]/g, '')) || 0, memo: String(r['内容'] || '') };
+  }).filter(function (a) { return a.month === month && a.staff && a.amount; });
+}
+
 /** 指定した月・スタッフの出勤日数と日当合計を返す。読めない時は0で返す（画面を止めない） */
 function getTimecard(month, staff) {
   try {
@@ -1148,9 +1180,13 @@ function getTimecard(month, staff) {
     const last = sheet.getLastRow();
     if (last <= 1) return { days: 0, total: 0, found: true };
     const vals = sheet.getRange(2, 1, last - 1, 4).getValues();
+    // 日報メモがある日は、タイムカードに¥5,000が残っていても日当に数えない
+    // （どんなメモでも。その日の金額は彩さんが特別日当に入れる。2026-12-11 彩さん「メモがある日は5000円は付けないように」）
+    const memo = memoDateSet_(month, staff);
     let days = 0, total = 0;
     vals.forEach(function (r) {
       if (!r[0]) return;
+      if (memo[ymd_(r[0])]) return;
       const amt = Number(String(r[3]).replace(/[^0-9-]/g, '')) || 0;
       if (amt) { days++; total += amt; }
     });
@@ -1160,23 +1196,26 @@ function getTimecard(month, staff) {
   }
 }
 
-/** 月のお給料を1本にまとめる：日当 ＋ 特別日当 ＋ インセンティブ */
+/** 月のお給料を1本にまとめる：日当 ＋ 特別日当 ＋ インセンティブ ＋ 相殺（前の月の精算・マイナスで引く） */
 function getSalary(month) {
   if (!month) month = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM');
   const inc = getIncentive(month);
   const allowances = getAllowances({ month: month });
   const extra = {};
   allowances.forEach(function (a) { extra[a.staff] = (extra[a.staff] || 0) + a.amount; });
+  const adjustments = getAdjustments_(month);
+  const adj = {};
+  adjustments.forEach(function (a) { adj[a.staff] = (adj[a.staff] || 0) + a.amount; });
 
   const rows = inc.staff.map(function (p) {
     const tc = getTimecard(month, p.staff);
     return { staff: p.staff, days: tc.days, daily: tc.total, timecardFound: tc.found,
-             extra: extra[p.staff] || 0, incentive: p.total,
+             extra: extra[p.staff] || 0, incentive: p.total, adjust: adj[p.staff] || 0,
              breakdown: { treat: p.treat, contract: p.contract, product: p.product,
                           subscribe: p.subscribe, adjust: p.adjust },
-             total: tc.total + (extra[p.staff] || 0) + p.total };
+             total: tc.total + (extra[p.staff] || 0) + p.total + (adj[p.staff] || 0) };
   });
-  return { month: month, staff: rows, allowances: allowances };
+  return { month: month, staff: rows, allowances: allowances, adjustments: adjustments };
 }
 
 // ─── 税理士向けCSV ─────────────────────────────────

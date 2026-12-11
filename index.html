@@ -258,7 +258,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 
 <script>
 // ★デプロイ後にGASウェブアプリのURLを貼る
-const BUILD = '20261211144846';   // commit時に hooks/pre-commit が日時に書き換える（build.txt と同じ値）
+const BUILD = '20261211183800';   // commit時に hooks/pre-commit が日時に書き換える（build.txt と同じ値）
 // GitHub Pages は10分間ブラウザに古い版を使わせるので、新しい版が出ていたら自分で読み直す（2026-10-02 彩さん「なってない」）
 async function checkBuild(){
   try{
@@ -451,6 +451,7 @@ async function loadSummary(){
         `<div class="tot"><span>日当（出勤${sal.days||0}日）</span><span>${yen(sal.daily||0)}</span></div>`}
       ${sal.extra?`<div class="tot"><span>特別日当</span><span>${yen(sal.extra)}</span></div>`:''}
       <div class="tot"><span>インセンティブ</span><span>${yen(p.total)}</span></div>
+      ${sal.adjust?`<div class="tot"><span>相殺（前の月の精算）</span><span>${yen(sal.adjust)}</span></div>`:''}
       <div class="tot"><span><b>支給合計</b></span><b style="font-size:19px">${yen(sal.total||p.total)}</b></div>
       <div class="mini" style="margin-top:10px">インセンティブの内訳</div>
       <div class="tot"><span>施術</span><span>${yen(p.treat)}</span></div>

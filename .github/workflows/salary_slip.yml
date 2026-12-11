@@ -8,6 +8,12 @@ on:
       month:
         description: '作る月（例 2026-08）。空なら先月'
         required: false
+      note:
+        description: '訂正の但し書き（出し直す時だけ。明細に「訂正」の枠で出る）'
+        required: false
+      suffix:
+        description: 'ファイル名の末尾（例「（訂正）」＝前の明細を残して別の名前で保存）'
+        required: false
 
 jobs:
   slip:
@@ -40,9 +46,14 @@ jobs:
         env:
           GOOGLE_TOKEN: ${{ secrets.GOOGLE_TOKEN }}
           BEMOLLE_PIN: ${{ secrets.BEMOLLE_PIN }}
+          NOTE: ${{ github.event.inputs.note }}
+          SUFFIX: ${{ github.event.inputs.suffix }}
         run: |
           set -o pipefail
-          python3 salary_slip.py "${{ steps.m.outputs.month }}" 中田有加 2>&1 | tee out.txt
+          OPTS=()
+          [ -n "$NOTE" ] && OPTS+=(--note "$NOTE")
+          [ -n "$SUFFIX" ] && OPTS+=(--suffix "$SUFFIX")
+          python3 salary_slip.py "${{ steps.m.outputs.month }}" 中田有加 "${OPTS[@]}" 2>&1 | tee out.txt
 
       - name: 失敗したらLINEで知らせる
         if: failure()
