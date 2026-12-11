@@ -7,6 +7,7 @@
 何に対していくら出ているかを1行ずつ並べる。出力は Google ドライブ ＞ Bemolle ＞ スタッフ ＞ 業務委託 ＞ 報酬明細（フォルダIDで固定）。
 --extra は、システムにまだ入っていない特別日当を手で足すとき用（無ければ不要）。
 --note "文" は出し直す明細に「訂正」の枠を付ける。--suffix "（訂正）" は前の明細を残して別の名前で保存する。
+--strike は訂正版＝元の明細の形のまま、メモの日に付いていた日当・日数・合計に赤線を引いて正しい値を横に出す。
 「相殺」タブ（売上日報のスプレッドシート：対象月・氏名・金額・内容）の行は、その月の明細の最後に出て合計から引く・足す。
 日報メモがある日は、タイムカードに¥5,000が残っていても日当に数えない（2026-12-11 彩さん）。
 """
@@ -57,20 +58,22 @@ def timecard(staff, month):
     # 日報メモがある日は、タイムカードに¥5,000が残っていても日当に数えない（その日の金額は彩さんが特別日当に入れる。
     # 2026-12-11 彩さん「メモがある日は、どんなメモがあっても5000円は付けない」）
     memo = memo_days(staff, month, at)
-    out, times = [], {}
+    out, times, removed = [], {}, []
     for r in v[1:]:
         r = (r + [''] * 4)[:4]
         amt = int(re.sub(r'[^\d]', '', str(r[3])) or 0)
         if not r[0]:
             continue
         if str(r[0])[:10] in memo:
+            if amt:   # 前はこの¥5,000を数えていた日。訂正版で赤線を引くために控える（--strike）
+                removed.append({'date': str(r[0])[:10], 'in': r[1], 'out': r[2], 'amount': amt})
             amt = 0
         if amt:
             out.append({'date': str(r[0])[:10], 'in': r[1], 'out': r[2], 'amount': amt})
         elif r[1] or r[2]:
             # 日当なしでも打刻がある日（時給の時短勤務など）。特別日当の行に時間を添えるのに使う
             times[str(r[0])[:10]] = (r[1], r[2])
-    return out, times
+    return out, times, removed
 
 
 def round5(tin, tout):
@@ -199,7 +202,7 @@ def kind_of(label):
     return '施術'
 
 
-def build_html(staff, month, sal, inc, tc, extras, adjusts=(), correction=''):
+def build_html(staff, month, sal, inc, tc, extras, adjusts=(), correction='', removed=(), strike=False):
     y, m = month.split('-')
     detail = sorted(inc['detail'], key=lambda d: (d['date'], kind_of(d['label'])))
     by_day = collections.OrderedDict()
@@ -236,7 +239,24 @@ def build_html(staff, month, sal, inc, tc, extras, adjusts=(), correction=''):
             rows.append(f'<tr><td></td><td class="k {k}">{k}</td><td>{cust + " 様" if cust else ""}</td>'
                         f'<td>{note}</td>'
                         f'<td class="n">{yen(d["amount"]) if d["amount"] else "—"}</td></tr>')
-    tc_rows = ''.join(f'<tr><td>{md(t["date"])}</td><td>{t["in"]}〜{t["out"]}</td><td class="n">{yen(t["amount"])}</td></tr>' for t in tc)
+    # 訂正版（--strike）＝元の明細の形のまま、間違っていた所に赤線を引き、正しい値を横に出す
+    # （2026-12-11 彩さん「元々の明細に、訂正箇所だけ赤線でばつとかしてわかるように載せて欲しい」）
+    strike = strike and bool(removed)
+    removed_total = sum(t['amount'] for t in removed)
+    if strike:
+        allrows = sorted(list(tc) + [dict(t, _x=True) for t in removed], key=lambda t: t['date'])
+        tc_rows = ''.join(
+            (f'<tr class="x"><td>{md(t["date"])}</td><td>{t["in"]}〜{t["out"]}</td><td class="n">{yen(t["amount"])}</td></tr>'
+             if t.get('_x') else
+             f'<tr><td>{md(t["date"])}</td><td>{t["in"]}〜{t["out"]}</td><td class="n">{yen(t["amount"])}</td></tr>') for t in allrows)
+        daily_label = (f'日当（出勤 <s class="x">{len(tc) + len(removed)}日</s> {len(tc)}日 × ¥5,000）')
+        daily_cell = f'<s class="x">{yen(daily_total + removed_total)}</s> {yen(daily_total)}'
+        grand_cell = f'<s class="x">{yen(grand + removed_total)}</s> {yen(grand)}'
+    else:
+        tc_rows = ''.join(f'<tr><td>{md(t["date"])}</td><td>{t["in"]}〜{t["out"]}</td><td class="n">{yen(t["amount"])}</td></tr>' for t in tc)
+        daily_label = f'日当（出勤 {len(tc)}日 × ¥5,000）'
+        daily_cell = yen(daily_total)
+        grand_cell = yen(grand)
     ex_rows = ''.join(f'<tr><td>{md(e["date"])}</td><td>{e["memo"]}</td><td class="n">{yen(e["amount"])}</td></tr>' for e in extras)
     # 相殺＝前の月の明細の間違いを、この月の最後で精算する（マイナスは引く）。「相殺」タブの行がそのまま出る
     adj_rows = ''.join(f'<tr><td>{a["memo"]}</td><td class="n">{yen(a["amount"])}</td></tr>' for a in adjusts)
@@ -261,6 +281,8 @@ tr.day td{{background:#f6efe9;font-weight:700;border-bottom:1px solid #d9cfc8}}
 .mini{{color:#888;font-size:10px}}
 .total td{{font-size:14px;font-weight:700;background:#f6efe9;border-top:2px solid #b07a80}}
 .box{{display:flex;gap:12px}} .box>div{{flex:1}}
+s.x{{color:#c0392b;text-decoration:line-through;text-decoration-color:#c0392b;text-decoration-thickness:2px;margin-right:6px;font-weight:400}}
+tr.x td{{color:#c0392b;text-decoration:line-through;text-decoration-color:#c0392b;text-decoration-thickness:2px}}
 .note{{border:1px solid #b07a80;background:#fff7f5;border-radius:6px;padding:8px 12px;white-space:pre-wrap;line-height:1.7}}
 </style></head><body>
 <h1>報酬明細　{y}年{int(m)}月分</h1>
@@ -268,11 +290,11 @@ tr.day td{{background:#f6efe9;font-weight:700;border-bottom:1px solid #d9cfc8}}
 
 <h2>合計</h2>
 <table>
-<tr><td>日当（出勤 {len(tc)}日 × ¥5,000）</td><td class="n">{yen(daily_total)}</td></tr>
+<tr><td>{daily_label}</td><td class="n">{daily_cell}</td></tr>
 {''.join(f'<tr><td>特別日当（{md(e["date"])} {e["memo"]}）</td><td class="n">{yen(e["amount"])}</td></tr>' for e in extras)}
 <tr><td>インセンティブ</td><td class="n">{yen(inc['total'])}</td></tr>
 {''.join(f'<tr><td>相殺（{a["memo"]}）</td><td class="n">{yen(a["amount"])}</td></tr>' for a in adjusts)}
-<tr class="total"><td>お支払い合計</td><td class="n">{yen(grand)}</td></tr>
+<tr class="total"><td>お支払い合計</td><td class="n">{grand_cell}</td></tr>
 </table>
 {note_html}
 
@@ -319,6 +341,7 @@ def main():
     month = args[0] if args else datetime.date.today().strftime('%Y-%m')
     staff = args[1] if len(args) > 1 else '中田有加'
     note = opt('--note')        # 訂正の但し書き（出し直す時）
+    strike = '--strike' in sys.argv   # 訂正版＝元の形のまま、間違っていた所に赤線（メモの日に付いていた日当）
     suffix = opt('--suffix')    # ファイル名の末尾（例「（訂正）」＝前の明細を残して別の名前で保存）
     extras = []
     if '--extra' in sys.argv:
@@ -334,7 +357,7 @@ def main():
         if a.get('staff') == staff:
             extras.append({'date': a['date'], 'amount': int(a['amount']), 'memo': a.get('memo') or a.get('reason', '')})
     adjusts = [a for a in sal.get('adjustments', []) if a.get('staff') == staff]
-    tc, tc_times = timecard(staff, month)
+    tc, tc_times, removed = timecard(staff, month)
     # タイムカードに打刻がある特別日当の日は、5分単位に丸めた時間を内容へ添える
     # （打刻が無い日＝研修などはそのまま。2026-10-12 彩さん）
     for e in extras:
@@ -344,7 +367,7 @@ def main():
             if span and span not in e['memo']:
                 e['memo'] = (e['memo'] + ' ' if e['memo'] else '') + f'（{span}）'
 
-    html = build_html(staff, month, sal, inc, tc, extras, adjusts, note)
+    html = build_html(staff, month, sal, inc, tc, extras, adjusts, note, removed, strike)
     # 置き場所は Google ドライブの「報酬明細」フォルダ（PCを閉じていても毎月1日に自動で作るため。
     # 2026-09-21 彩さん「10月1日に作ってOK　PC閉じてても作る？」）。
     # 2026-10-13 iCloud をやめて Google ドライブに一本化（彩さん「全てGoogleドライブに引っ越す」）。
