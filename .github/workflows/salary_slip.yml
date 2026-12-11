@@ -32,8 +32,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-noto-cjk >/dev/null
-          pip install -q playwright
+          pip install -q playwright pypdf
           playwright install --with-deps chromium >/dev/null
+
+      # ② 試し運転：作り物のデータ（テスト_）で明細を作り、訂正の枠・赤線・相殺・検算が正しく出るかを先に確かめる。
+      # 落ちたら本番の明細は作らず、下の「失敗したらLINE」で🚨（2026-12-11 彩さん「この再発防止は？」→「はい」）
+      - name: 明細の作りを作り物のデータで試す（食い違えば止める）
+        run: python3 test_salary_slip.py
 
       - name: 作る月を決める（先月）
         id: m

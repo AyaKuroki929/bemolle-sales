@@ -383,6 +383,19 @@ def main():
         pg.pdf(path=str(out), format='A4', print_background=True)
         b.close()
     total = sum(t['amount'] for t in tc) + sum(e['amount'] for e in extras) + inc['total'] + sum(a['amount'] for a in adjusts)
+    # ① 自己検算：できたPDFの文字を読み直し、計算した値と突き合わせる。合わなければドライブに置かずに止める
+    # （止まると毎月1日の自動実行は🚨のLINEになる。2026-12-11 訂正の枠に品名が出た明細を見ずに渡した→彩さん「この再発防止は？」）
+    import slip_check
+    probs = slip_check.check_pdf(out, {
+        'staff': staff, 'title': f'報酬明細 {month[:4]}年{int(month[5:])}月分', 'grand': total, 'days': len(tc),
+        'days_old': (len(tc) + len(removed)) if (strike and removed) else None,
+        'adjust_total': sum(a['amount'] for a in adjusts), 'correction': note})
+    if probs:
+        print('🚨 明細の検算が合わない（Googleドライブには置かない）:')
+        for x in probs:
+            print(' -', x)
+        sys.exit(1)
+    print(f'✅ 明細 検算 OK（出勤 {len(tc)}日・お支払い合計 {total:,}円・PDFの文字と一致）')
     print(f'作成: {out}')
     upload_to_drive(out)
     sfid, slabel = tax_share_month_folder(month)
