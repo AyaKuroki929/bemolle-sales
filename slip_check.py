@@ -168,7 +168,11 @@ def render(pdf):
     out_dir = Path(os.environ.get('CLAUDE_SCRATCHPAD') or '/tmp') / 'slip_check'
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = out_dir / (Path(pdf).stem + f'_{int(time.time())}')
-    subprocess.run(['pdftoppm', '-r', '70', '-png', str(pdf), str(stem)], check=True)
+    import pypdf
+    n = len(pypdf.PdfReader(str(pdf)).pages)
+    # 見るのは最初のページ（合計・訂正の枠）と最後のページ（出勤の表の終わり・相殺）
+    for pg in sorted({1, n}):
+        subprocess.run(['pdftoppm', '-r', '70', '-f', str(pg), '-l', str(pg), '-png', str(pdf), str(stem)], check=True)
     return sorted(str(x) for x in out_dir.glob(stem.name + '*.png'))
 
 
