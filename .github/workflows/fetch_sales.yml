@@ -117,6 +117,24 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 notify_line.py "🚨 幹細胞・幹細胞パックの入力に在庫がずれる形があります" stock_alert.txt
 
+      # タイムカードの「日報メモ」の日に日当¥5,000が残っていないか（メモの日は日当なし、が効いているか）を毎晩見る。
+      # 2026-12-11 の事故（10/9 のメモの日に¥5,000が付いたまま11月まで気づかなかった）の再発防止。2026-12-12 彩さん OK
+      - name: タイムカードの点検を作り物のデータで試す（食い違えば止める）
+        run: python3 test_timecard_check.py
+
+      - name: タイムカードのメモの日に日当が残っていないか見る
+        continue-on-error: true
+        env:
+          GOOGLE_TOKEN: ${{ secrets.GOOGLE_TOKEN }}
+        run: python3 timecard_check.py
+
+      - name: メモの日に日当が残っていればLINEで知らせる
+        if: hashFiles('timecard_alert.txt') != '' && github.event.inputs.dry != 'true'
+        env:
+          LINE_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 notify_line.py "🚨 タイムカードのメモの日に日当が残っています" timecard_alert.txt
+
       # ⚠️ このリポジトリは公開（GitHub Pages を使うため）。
       # お客様の名前が入るCSV・スクリーンショットは絶対に成果物として残さない。
       - name: 失敗したとき、名前を伏せた手がかりだけ残す

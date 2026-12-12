@@ -50,6 +50,17 @@ jobs:
           echo "month=$M" >> $GITHUB_OUTPUT
           echo "作る月: $M"
 
+      # 明細を作る直前にも、タイムカードのメモの日に日当が残っていないかを見る。残っていれば明細を作らずに🚨（2026-12-12 彩さん OK）
+      - name: タイムカードの点検を作り物のデータで試す（食い違えば止める）
+        run: python3 test_timecard_check.py
+
+      - name: タイムカードのメモの日に日当が残っていないか見る（残っていれば止める）
+        env:
+          GOOGLE_TOKEN: ${{ secrets.GOOGLE_TOKEN }}
+        run: |
+          set -o pipefail
+          python3 timecard_check.py --month "${{ steps.m.outputs.month }}" --strict 2>&1 | tee out.txt
+
       - name: 報酬明細を作ってGoogleドライブに置く
         env:
           GOOGLE_TOKEN: ${{ secrets.GOOGLE_TOKEN }}
